@@ -17,7 +17,7 @@ Please search existing [issues](https://github.com/mxhm11cr/WinShell/issues) bef
 
 ## See it running
 
-<p align="center"><a href="assets/videos/winshell-demo.mp4"><img src="assets/videos/winshell-demo.gif" alt="WinShell running on a MacBook Air: File Explorer, Settings and the WinShell control center" width="100%"></a></p>
+https://github.com/user-attachments/assets/c933fdb3-166f-4964-afbf-940d62d43aa6
 
 [Watch the full video](assets/videos/winshell-demo.mp4) — File Explorer with drives, the Windows 11 Settings app and the WinShell control center, recorded on a MacBook Air M1 (8 GB).
 
