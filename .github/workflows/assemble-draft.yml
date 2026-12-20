@@ -1,0 +1,25 @@
+name: assemble draft assets
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing draft release tag
+        required: true
+        type: string
+      manifest:
+        description: Temporary upload manifest asset
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  assemble:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and assemble complete draft assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          UPLOAD_MANIFEST: ${{ inputs.manifest }}
+        run: python3 scripts/assemble-draft.py

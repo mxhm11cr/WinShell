@@ -1,0 +1,270 @@
+#!/bin/bash
+# winshell — session manager CLI.
+#   winshell install     build the app and install runtime files (changes no settings)
+#   winshell enable      back up prefs, suppress Dock/desktop/menu bar, start the shell
+#   winshell disable     stop the shell, restore every backed-up pref
+#   winshell status      show mode, processes, backups, recent log
+#   winshell restore     run the standalone emergency restore
+#   winshell apply       re-apply the WinShell app's options (which parts are hidden) while enabled
+#   winshell uninstall   disable, then remove the app, agent and runtime files
+set -u
+trap '' HUP
+
+STATE="${WINSHELL_STATE:-$HOME/Library/Application Support/WinShell}"
+BACKUP="$STATE/backups"
+LOG="$STATE/transactions.log"
+LABEL="com.winshell.session"
+AGENT="$HOME/Library/LaunchAgents/$LABEL.plist"
+UIDN="$(id -u)"
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SELF/.." && pwd)"
+# Where am I? Inside WinShell.app (Contents/Resources/scripts), the source tree, or the runtime copy.
+if [ -f "$ROOT/../Info.plist" ] && [ -d "$ROOT/../MacOS" ]; then
+  APP="$(cd "$ROOT/../.." && pwd)"
+elif [ -f "$STATE/app-path" ] && [ -d "$(cat "$STATE/app-path")" ]; then
+  APP="$(cat "$STATE/app-path")"
+  [ -d "$ROOT/src" ] || ROOT="$APP/Contents/Resources"
+else
+  APP="$HOME/Applications/WinShell.app"
+fi
+WALL="$HOME/Library/Application Support/com.apple.wallpaper/Store/Index.plist"
+
+# User options, set in the WinShell app (defaults domain com.winshell.shell); default on.
+opt() {
+  local v
+  v="$(defaults read com.winshell.shell "$1" 2>/dev/null)"
+  if [ -z "$v" ] && [ -f "$APP/Contents/Resources/ResourceDefaults.plist" ]; then
+    v="$(/usr/libexec/PlistBuddy -c "Print $1" "$APP/Contents/Resources/ResourceDefaults.plist" 2>/dev/null)"
+    [ "$v" != true ] || v=1
+    [ "$v" != false ] || v=0
+  fi
+  [ -n "$v" ] || v=1
+  [ "$v" = 1 ]
+}
+
+# domain|key|type|value|option applied in WinShell mode
+ALL_SETTINGS=(
+  "com.apple.dock|autohide|bool|true|hideDock"
+  "com.apple.dock|autohide-delay|float|1000|hideDock"
+  "com.apple.finder|CreateDesktop|bool|false|hideDesktopIcons"
+  "NSGlobalDomain|_HIHideMenuBar|bool|true|hideMenuBar"
+)
+SETTINGS=("${ALL_SETTINGS[@]}")
+
+log() { mkdir -p "$STATE"; printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG"; }
+say() { echo "winshell: $*"; }
+die() { echo "winshell: error: $*" >&2; exit 1; }
+
+backup_key() { # domain key -> writes backup once; never overwrites an existing backup
+  local d="$1" k="$2" f="$BACKUP/$1.$2" t v
+  [ -f "$f" ] && return 0
+  mkdir -p "$BACKUP"
+  if defaults read "$d" "$k" >/dev/null 2>&1; then
+    t="$(defaults read-type "$d" "$k" | awk '{print $NF}')"
+    case "$t" in boolean|float|integer|string) ;; *) say "skip $d $k: unsupported type $t"; return 1 ;; esac
+    v="$(defaults read "$d" "$k")"
+    printf 'present\n%s\n%s\n' "$t" "$v" > "$f"
+    log "backup $d $k = $t $v"
+  else
+    printf 'absent\n' > "$f"
+    log "backup $d $k = (absent)"
+  fi
+}
+
+restore_key() { # domain key -> restore one key from its backup (same logic as emergency-restore.sh)
+  local d="$1" k="$2" f="$BACKUP/$1.$2" kind t v
+  if [ -f "$f" ]; then
+    kind="$(sed -n 1p "$f")"
+    if [ "$kind" = "absent" ]; then defaults delete "$d" "$k" 2>/dev/null
+    else
+      t="$(sed -n 2p "$f")"; v="$(sed -n 3p "$f")"
+      case "$t" in
+        boolean) [ "$v" = "1" ] && v=true || v=false; defaults write "$d" "$k" -bool "$v" ;;
+        float) defaults write "$d" "$k" -float "$v" ;; integer) defaults write "$d" "$k" -int "$v" ;;
+        string) defaults write "$d" "$k" -string "$v" ;; *) return 1 ;;
+      esac
+    fi
+    rm -f "$f"; log "restored $d $k"
+  elif [ -f "$STATE/modified.$d.$k" ]; then defaults delete "$d" "$k" 2>/dev/null; log "reset $d $k"
+  fi
+  rm -f "$STATE/modified.$d.$k"
+}
+
+# The macOS wallpaper is matched to WinShell's so nothing of macOS shows while it starts after
+# login. The wallpaper store is backed up first; WinShell only changes it while that backup exists.
+backup_wallpaper() {
+  [ -f "$BACKUP/wallpaper-Index.plist" ] && return 0
+  [ -f "$WALL" ] || return 1
+  mkdir -p "$BACKUP"; cp "$WALL" "$BACKUP/wallpaper-Index.plist" && log "backup wallpaper store"
+}
+restore_wallpaper() {
+  [ -f "$BACKUP/wallpaper-Index.plist" ] || return 0
+  cp "$BACKUP/wallpaper-Index.plist" "$WALL" && rm -f "$BACKUP/wallpaper-Index.plist"
+  killall WallpaperAgent 2>/dev/null; log "restored wallpaper store"
+}
+
+refresh_ui() {
+  killall Dock 2>/dev/null; killall Finder 2>/dev/null; killall SystemUIServer 2>/dev/null
+  osascript -l JavaScript -e 'ObjC.import("Foundation"); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately("AppleInterfaceMenuBarHidingChangedNotification", $(), $(), true)' >/dev/null 2>&1
+}
+
+# Bring the live state in line with the options: hide what is on, restore what is off.
+apply_options() {
+  local e d k t v o
+  for e in "${ALL_SETTINGS[@]}"; do
+    IFS='|' read -r d k t v o <<< "$e"
+    if opt "$o"; then
+      [ -f "$STATE/modified.$d.$k" ] && continue
+      backup_key "$d" "$k" || continue
+      touch "$STATE/modified.$d.$k"; defaults write "$d" "$k" "-$t" "$v"; log "set $d $k = $t $v"
+    else
+      restore_key "$d" "$k"
+    fi
+  done
+  if opt matchWallpaper; then backup_wallpaper; else restore_wallpaper; fi
+}
+
+cmd_apply() {
+  [ -f "$STATE/enabled" ] || { say "not enabled; nothing to apply"; return 0; }
+  log "apply options"; apply_options; refresh_ui
+  say "options applied"
+}
+
+install_runtime() {
+  mkdir -p "$STATE/bin" "$BACKUP"
+  echo "$APP" > "$STATE/app-path"
+  install -m 755 "$ROOT/recovery/emergency-restore.sh" "$STATE/emergency-restore.sh"
+  install -m 755 "$ROOT/watchdog/winshell-watchdog.sh" "$STATE/winshell-watchdog.sh"
+  install -m 755 "$ROOT/scripts/winshell" "$STATE/bin/winshell"
+  # keep the CLI pointing at the source tree for rebuilds
+  if [ -d "$ROOT/src" ]; then echo "$ROOT" > "$STATE/source-root"; else rm -f "$STATE/source-root"; fi
+}
+
+cmd_install() {
+  [ -d "$ROOT/src" ] || { install_runtime; say "runtime installed from $APP"; return 0; }
+  /bin/bash "$ROOT/scripts/build.sh" || die "build failed"
+  mkdir -p "$HOME/Applications"
+  rm -rf "$APP.new"
+  local built_app
+  built_app="$(cd "$ROOT/build/WinShell.app" && pwd -P)"
+  ditto --norsrc --noextattr --noqtn "$built_app" "$APP.new"
+  rm -rf "$APP"; mv "$APP.new" "$APP"
+  # refresh Finder/Launchpad/Dock icon caches for the new bundle
+  touch "$APP"; /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" >/dev/null 2>&1
+  install_runtime
+  log "install app=$APP"
+  say "installed $APP and runtime in $STATE (no settings changed)"
+}
+
+write_agent() {
+  mkdir -p "$(dirname "$AGENT")"
+  cat > "$AGENT" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>AssociatedBundleIdentifiers</key><array><string>com.winshell.shell</string></array>
+  <key>ProgramArguments</key><array><string>$APP/Contents/MacOS/WinShell</string><string>--watchdog</string><string>$STATE/winshell-watchdog.sh</string></array>
+  <key>EnvironmentVariables</key><dict><key>WINSHELL_APP_BIN</key><string>$APP/Contents/MacOS/WinShell</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <key>ProcessType</key><string>Interactive</string>
+</dict></plist>
+EOF
+}
+
+cmd_enable() {
+  [ -x "$APP/Contents/MacOS/WinShell" ] || die "not installed; run: winshell install"
+  install_runtime
+  if [ -f "$STATE/enabled" ] && launchctl print "gui/$UIDN/$LABEL" >/dev/null 2>&1; then
+    say "already enabled"; return 0
+  fi
+  # Verify the restore path exists BEFORE touching anything.
+  [ -x "$STATE/emergency-restore.sh" ] || die "emergency restore script missing; refusing"
+  log "enable begin"
+  apply_options
+  touch "$STATE/enabled"
+  refresh_ui
+  write_agent
+  launchctl bootout "gui/$UIDN/$LABEL" 2>/dev/null
+  launchctl bootstrap "gui/$UIDN" "$AGENT" || { say "agent failed to start; restoring"; /bin/bash "$STATE/emergency-restore.sh" "enable failed"; exit 1; }
+  log "enable done"
+  say "WinShell enabled. Emergency restore: Ctrl+Option+Cmd+Esc, or: bash \"$STATE/emergency-restore.sh\""
+}
+
+cmd_disable() {
+  [ -x "$STATE/emergency-restore.sh" ] || install_runtime
+  if [ ! -f "$STATE/enabled" ] && ! ls "$BACKUP"/* >/dev/null 2>&1 && ! launchctl print "gui/$UIDN/$LABEL" >/dev/null 2>&1; then
+    say "already disabled"; return 0
+  fi
+  log "disable begin"
+  # The emergency script performs the ordered teardown (restore first, agent removal last).
+  /bin/bash "$STATE/emergency-restore.sh" "disable"
+  log "disable done"
+  say "standard macOS desktop restored"
+}
+
+cmd_status() {
+  local mode="Standard macOS"; [ -f "$STATE/enabled" ] && mode="WinShell"
+  echo "Mode:        $mode"
+  echo -n "Agent:       "; launchctl print "gui/$UIDN/$LABEL" >/dev/null 2>&1 && echo loaded || echo "not loaded"
+  echo -n "Shell:       "; pgrep -x WinShell >/dev/null && echo "running (pid $(pgrep -x WinShell | tr '\n' ' '))" || echo "not running"
+  if [ -f "$STATE/heartbeat" ]; then echo "Heartbeat:   $(( $(date +%s) - $(stat -f %m "$STATE/heartbeat") ))s ago"; fi
+  echo "Installed:   $([ -d "$APP" ] && echo "$APP" || echo no)"
+  echo "Backups:"; if ls "$BACKUP"/* >/dev/null 2>&1; then for f in "$BACKUP"/*; do echo "  $(basename "$f"): $(tr '\n' ' ' < "$f")"; done; else echo "  (none — nothing to restore)"; fi
+  echo -n "Live prefs:  "; for e in "${SETTINGS[@]}"; do IFS='|' read -r d k _ _ _ <<< "$e"; echo -n "$k=$(defaults read "$d" "$k" 2>/dev/null || echo '-') "; done; echo
+  echo "Wallpaper:   $([ -f "$BACKUP/wallpaper-Index.plist" ] && echo "matched to WinShell (macOS wallpaper backed up)" || echo "macOS wallpaper untouched")"
+  [ -f "$LOG" ] && { echo "Recent log:"; tail -n 6 "$LOG" | sed 's/^/  /'; }
+}
+
+cmd_assets() {
+  local A="$STATE/Assets"
+  mkdir -p "$A/icons" "$A/shell"
+  cat > "$A/README.txt" <<'TXT'
+WinShell asset overrides — files YOU supply from your own licensed Windows installation.
+WinShell ships no Microsoft artwork or fonts; nothing here is downloaded or redistributed.
+Formats: .png (best, 256x256), .ico, .icns, .svg, .pdf. Restart: winshell disable && winshell enable
+
+shell/start.*            Start button
+shell/taskview.*         Task View button (light)   shell/taskview-dark.*  (dark)
+
+icons/<role>.*           replaces a macOS app's icon by role:
+  explorer   = Finder              browser  = Safari           terminal  = Terminal
+  settings   = System Settings     mail     = Mail             calendar  = Calendar
+  photos     = Photos / Preview    notepad  = Notes / TextEdit store     = App Store
+  calculator = Calculator          taskmanager = Activity Monitor          media = Music / QuickTime / TV
+  messages   = Messages            camera   = FaceTime         maps      = Maps
+  disk       = Disk Utility        eventlog = Console          remote    = Screen Sharing
+  todo       = Reminders           weather  = Weather          clock     = Clock
+icons/<bundle id>.*      replaces one specific app, e.g. icons/com.apple.Safari.png
+
+Fonts: install Segoe UI Variable / Segoe UI into ~/Library/Fonts; WinShell uses it automatically.
+TXT
+  say "asset folder ready: $A (see README.txt)"
+  open "$A" 2>/dev/null || true
+}
+
+cmd_uninstall() {
+  cmd_disable
+  if ls "$BACKUP"/* >/dev/null 2>&1; then die "backups still present after restore; keeping $STATE. Inspect it before deleting."; fi
+  rm -rf "$APP"
+  mkdir -p "$HOME/Library/Logs/WinShell"
+  cp "$STATE"/*.log "$HOME/Library/Logs/WinShell/" 2>/dev/null
+  rm -rf "$STATE"
+  say "uninstalled; logs kept in ~/Library/Logs/WinShell"
+}
+
+case "${1:-status}" in
+  install) cmd_install ;;
+  enable) cmd_enable ;;
+  apply) cmd_apply ;;
+  disable) cmd_disable ;;
+  status) cmd_status ;;
+  restore) /bin/bash "${STATE}/emergency-restore.sh" "manual" 2>/dev/null || /bin/bash "$ROOT/recovery/emergency-restore.sh" "manual" ;;
+  uninstall) cmd_uninstall ;;
+  assets) cmd_assets ;;
+  import) PATH="/opt/homebrew/bin:$PATH" /bin/bash "$ROOT/scripts/import-windows.sh" "${2:-}" ;;
+  open) osascript -l JavaScript -e "ObjC.import('Foundation'); \$.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately('com.winshell.command', '${2:-start}', \$(), true)" >/dev/null ;;
+  *) sed -n '2,8p' "$0" | sed 's/^# //'; exit 2 ;;
+esac

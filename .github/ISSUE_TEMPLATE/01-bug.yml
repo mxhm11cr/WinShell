@@ -1,0 +1,34 @@
+name: Bug report
+description: Something in WinShell does not work or looks wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "If your Mac is stuck, press **Ctrl + Option + Cmd + Esc** first to restore the macOS desktop."
+  - type: input
+    id: version
+    attributes: { label: WinShell version, placeholder: "0.1.0" }
+    validations: { required: true }
+  - type: input
+    id: macos
+    attributes: { label: macOS version and Mac model, placeholder: "macOS 26.2, MacBook Air M1 8 GB" }
+    validations: { required: true }
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Taskbar, Start, Search, System tray, Quick Settings, File Explorer, Settings, WinShell app, Sign-in / restart, Turning on or off, Other]
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: Steps to reproduce, description: "Exact steps, what you expected and what happened." }
+    validations: { required: true }
+  - type: textarea
+    id: logs
+    attributes:
+      label: Status and logs
+      description: "Output of `~/Library/Application\\ Support/WinShell/bin/winshell status` and the relevant part of `shell.log` / `watchdog.log`. Remove personal data."
+      render: text
+  - type: textarea
+    id: media
+    attributes: { label: Screenshots or video }

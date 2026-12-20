@@ -1,0 +1,30 @@
+# build output
+/build/
+/.build/
+/dist/
+*.log
+.swiftpm/
+DerivedData/
+.DS_Store
+__pycache__/
+# never commit Windows resources imported from installation media
+/WindowsAssets/
+*.ico
+*.ttf
+*.wim
+*.esd
+
+# secrets and local environment
+.env
+.env.*
+*.p12
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+# editor/OS
+.vscode/
+.idea/
+*.swp
+*.xcuserstate
+xcuserdata/
