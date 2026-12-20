@@ -19,7 +19,8 @@ install -m 755 Recovery/emergency-restore.sh "$R/Recovery/"; install -m 755 Watc
 # App icon. Preferred: the Icon Composer icon (Resources/AppIcon.icon) compiled by Xcode's actool,
 # so macOS 26+ shows it full-size instead of on a grey plate. Fallback (no Xcode): PNG -> .icns.
 if xcrun --find actool >/dev/null 2>&1 && xcrun actool --compile "$R" --app-icon AppIcon --platform macosx \
-     --minimum-deployment-target 14.0 --output-partial-info-plist build/icon-partial.plist Resources/AppIcon.icon >/dev/null 2>&1; then
+     --minimum-deployment-target 14.0 --output-partial-info-plist build/icon-partial.plist Resources/AppIcon.icon >/dev/null 2>&1 \
+   && [ -f "$R/Assets.car" ] && [ -f "$R/AppIcon.icns" ]; then
   :
 else
   if [ ! -f build/AppIcon.icns ] || [ Resources/AppIcon.png -nt build/AppIcon.icns ]; then
