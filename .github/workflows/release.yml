@@ -55,7 +55,7 @@ jobs:
           python3 -m unittest discover -s Tests -v
           bash -n Scripts/build.sh Scripts/package.sh Scripts/import-windows.sh Scripts/winshell Recovery/emergency-restore.sh Watchdog/winshell-watchdog.sh
           codesign --verify --deep --strict build/redistributable/WinShell.app
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: WinShell-redistributable-validation
           path: dist/*
