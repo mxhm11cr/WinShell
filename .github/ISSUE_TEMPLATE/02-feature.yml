@@ -1,0 +1,11 @@
+name: Feature request
+description: Suggest a Windows feature or an improvement.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What should WinShell do?, description: "Describe how it works on Windows 11 and how you would use it on the Mac." }
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes: { label: Why is it important to you? }
