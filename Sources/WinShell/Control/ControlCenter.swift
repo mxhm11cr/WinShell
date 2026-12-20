@@ -12,7 +12,7 @@ enum AppRole {
 /// Talks to the bundled `winshell` CLI, the single place that changes system settings
 /// (backups, transaction log, recovery all live there).
 enum WinShellCtl {
-    static var bundledCLI: URL { Bundle.main.resourceURL!.appendingPathComponent("Scripts/winshell") }
+    static var bundledCLI: URL { ResourcePaths.support.appendingPathComponent("Scripts/winshell") }
     static var isEnabled: Bool { FileManager.default.fileExists(atPath: Paths.state.appendingPathComponent("enabled").path) }
     static var heartbeatAge: TimeInterval? {
         guard let d = (try? FileManager.default.attributesOfItem(atPath: Paths.heartbeat.path))?[.modificationDate] as? Date else { return nil }
@@ -225,9 +225,9 @@ extension SettingsPages {
                 out.append(info(0xE7BA, "Status", "Not imported — WinShell uses built-in fallbacks"))
             }
             if let status = WinResources.status { out.append(info(0xE895, "Import", status)) }
-            if WinResources.toolsMissing {
-                out.append(button(0xE756, "Import tools are missing", "Install them once with Homebrew: brew install wimlib sevenzip", "Copy command") {
-                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString("brew install wimlib sevenzip", forType: .string)
+            if !WindowsAssets.available && WinResources.toolsMissing {
+                out.append(button(0xE756, "Import tools are missing", "Install them once with Homebrew: brew install wimlib python", "Copy command") {
+                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString("brew install wimlib python", forType: .string)
                 })
             }
             out.append(button(0xE896, WindowsAssets.available ? "Import again" : "Import from Windows 11 media",
@@ -323,7 +323,6 @@ enum WinResources {
     }
     static var toolsMissing: Bool {
         !["/opt/homebrew/bin/wimlib-imagex", "/usr/local/bin/wimlib-imagex"].contains { FileManager.default.fileExists(atPath: $0) }
-            || !["/opt/homebrew/bin/7zz", "/usr/local/bin/7zz"].contains { FileManager.default.fileExists(atPath: $0) }
     }
     static var sizeText: String {
         let e = FileManager.default.enumerator(at: WindowsAssets.root, includingPropertiesForKeys: [.fileSizeKey])
@@ -338,12 +337,17 @@ enum WinResources {
         guard p.runModal() == .OK, let src = p.url else { return }
         status = "Importing… this takes a few minutes"; refresh()
         let log = Paths.state.appendingPathComponent("import.log")
-        let script = Bundle.main.resourceURL!.appendingPathComponent("Scripts/import-windows.sh").path
-        let cmd = "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH bash \"\(script)\" \"\(src.path)\" > \"\(log.path)\" 2>&1"
+        let script = ResourcePaths.support.appendingPathComponent("Scripts/import-windows.sh").path
         DispatchQueue.global().async {
-            let pr = Process(); pr.executableURL = URL(fileURLWithPath: "/bin/bash"); pr.arguments = ["-c", cmd]
-            try? pr.run(); pr.waitUntilExit()
-            let ok = pr.terminationStatus == 0
+            try? FileManager.default.createDirectory(at: Paths.state, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: log.path, contents: nil)
+            let output = try? FileHandle(forWritingTo: log)
+            defer { try? output?.close() }
+            let pr = Process(); pr.executableURL = URL(fileURLWithPath: "/bin/bash"); pr.arguments = [script, src.path]
+            pr.standardOutput = output; pr.standardError = output
+            var ok = false
+            do { try pr.run(); pr.waitUntilExit(); ok = pr.terminationStatus == 0 }
+            catch { Log.info("Windows import could not start: \(error)") }
             let last = (try? String(contentsOf: log, encoding: .utf8))?.split(separator: "\n").last.map(String.init) ?? ""
             DispatchQueue.main.async {
                 status = ok ? "Done. Restart WinShell to use everything." : "Failed: \(last)"

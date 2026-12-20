@@ -12,9 +12,8 @@ enum IconTheme {
     static var enabled: Bool { UserDefaults.standard.object(forKey: "windowsIcons") as? Bool ?? true }
 
     // MARK: User-supplied assets
-    // WinShell bundles no Microsoft artwork. Files the user copies from their own licensed
-    // Windows installation into ~/Library/Application Support/WinShell/Assets override the
-    // built-in drawings. Lookup order per app: icons/<bundle id>.*, then icons/<role>.*.
+    // User overrides take priority over bundled artwork. Lookup order per app:
+    // icons/<bundle id>.*, then icons/<role>.*.
     static let assetsDir = Paths.state.appendingPathComponent("Assets")
     private static let exts = ["png", "ico", "icns", "svg", "pdf"]
     private static var assetCache: [String: NSImage?] = [:]
@@ -22,9 +21,12 @@ enum IconTheme {
         let key = sub + "/" + name
         if let c = assetCache[key] { return c }
         var img: NSImage?
-        for e in exts {
-            let u = assetsDir.appendingPathComponent(sub).appendingPathComponent(name).appendingPathExtension(e)
-            if FileManager.default.fileExists(atPath: u.path), let i = NSImage(contentsOf: u) { img = i; break }
+        for root in ResourcePaths.roots("Assets") {
+            for e in exts {
+                let u = root.appendingPathComponent(sub).appendingPathComponent(name).appendingPathExtension(e)
+                if let i = NSImage(contentsOf: u) { img = i; break }
+            }
+            if img != nil { break }
         }
         assetCache[key] = img
         return img

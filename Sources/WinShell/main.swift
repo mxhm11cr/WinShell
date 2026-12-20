@@ -16,6 +16,9 @@ if ProcessInfo.processInfo.environment["WINSHELL_CRASH_TEST"] == "1" { fatalErro
 _ = (AppRole.isShell, AppRole.isFirstLaunch)   // read the role first
 unsetenv("WINSHELL_ROLE"); unsetenv("WINSHELL_LAUNCH")
 let app = NSApplication.shared
+ResourcePaths.registerDefaults()
+if WindowsAssets.available { WindowsAssets.registerFonts() }
+if CommandLine.arguments.contains("--resource-report") { exit(ResourceDiagnostics.run()) }
 // The watchdog starts the desktop shell; any other launch opens the WinShell app.
 let delegate: NSApplicationDelegate = AppRole.isShell ? AppDelegate() : ManagerDelegate()
 app.delegate = delegate

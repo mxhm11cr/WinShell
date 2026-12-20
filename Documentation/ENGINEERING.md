@@ -56,7 +56,8 @@ helper. The only persistent item is a per-user LaunchAgent, which exists only wh
 - **User asset overrides**: `winshell assets` creates `~/Library/Application Support/WinShell/Assets`
   (README inside). Icons/glyphs the user copies from their own licensed Windows replace the built-in
   drawings (by bundle id or role); Segoe UI Variable/Segoe UI is used automatically if installed.
-  Verified with a placeholder PNG replacing the Finder icon. Real Segoe UI not tested (not installed).
+  User overrides take precedence over bundled assets. Segoe UI Variable and Segoe Fluent Icons
+  are process-registered from the imported or bundled resource set before any UI is created.
 - **Start**: installed-app discovery (/Applications, /System/Applications, ~/Applications, …), pinned
   grid, All apps A–Z, Recommended (Spotlight `kMDItemLastUsedDate`), search (ranked apps + Spotlight
   files + settings/power actions, ↑/↓/Enter), user, power (sleep / shut down / restart / sign out via
@@ -65,10 +66,17 @@ helper. The only persistent item is a per-user LaunchAgent, which exists only wh
   DisplayServices, isolated in `Compatibility/`, hidden if unavailable), volume (CoreAudio), battery (IOKit).
 - **Calendar** flyout from the clock, locale-aware.
 
-## Original Windows 11 resources (local only)
+## Original Windows 11 resources
 `winshell import [ISO | /Volumes/<install USB> | install.wim]` reads a Windows 11 installation source
-read-only and writes to `~/Library/Application Support/WinShell/WindowsAssets/` (outside the source tree;
-never bundled). First import: USB `CPRA_X64FRE_EN-US_DV9`, Windows 11 Pro build 26100 (24H2), ~580 MB.
+read-only and writes atomically to `~/Library/Application Support/WinShell/WindowsAssets/` outside
+the source tree. Failed extraction preserves the last working import. Default local builds bundle
+the entire snapshot; the separate redistributable profile only includes reviewed assets.
+Current import: Windows 11 Pro build 26100, 6,544 total resource files including overrides,
+898.7 MiB logical size. `Scripts/resources.py` records and verifies every file's hash and size.
+`Compatibility/ResourcePaths.swift` resolves user overrides first, then app-bundled files, merging
+directory listings without hiding bundled resources when a partial local override exists.
+Wallpaper preferences use a portable resource identifier; legacy absolute paths still resolve.
+Bundled appearance defaults are registration defaults, preserving existing user choices.
 - `Scripts/peicons.py` rebuilds multi-size .ico groups from PE/.mun resources (2,654 groups: imageres,
   shell32, explorer, SystemSettings, Taskmgr, msedge, …). `Scripts/embedded_images.py` carves PNG/SVG
   embedded in DLLs (Windows 11 logo from `basebrd.dll`, taskbar weather art from `Taskbar.View.dll`).
@@ -151,8 +159,9 @@ taskbar button is a compiled Lottie animation (`AnimatedVisuals.StartLight/Dark`
   the window manager has to constrain them.
 - Background-activity notice names "bash" because the agent runs the watchdog script; moving the
   watchdog into a signed helper inside the bundle would fix the label.
-- Fonts: system font (SF), not Segoe UI (not redistributable). Start glyph is the SF Symbol
-  `square.grid.2x2.fill`, not the Windows logo.
+- The complete local build uses the original Segoe UI fonts, Fluent glyphs and Windows Start
+  logo. The built-in drawings and system fonts remain fallbacks for the separate profile without
+  Windows resources. Redistribution review is documented separately.
 
 ## Layout
 ```

@@ -7,4 +7,6 @@ This product includes software developed as part of the WinShell project
 WinShell is an independent project and is not affiliated with, endorsed by or
 sponsored by Microsoft Corporation or Apple Inc. Windows is a trademark of
 Microsoft Corporation. macOS and Finder are trademarks of Apple Inc.
-Windows icons, fonts, wallpapers and sounds are not distributed with WinShell.
+Windows resources, when included in a local snapshot, retain their original rights and
+are not covered by WinShell's Apache-2.0 license. See Documentation/RESOURCE_DISTRIBUTION.md
+in the source tree or Resource distribution.txt in the local DMG for the separate review.

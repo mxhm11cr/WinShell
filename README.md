@@ -11,7 +11,7 @@ Built for everyone who comes to the Mac from Windows, or who simply prefers the 
 
 Please search existing [issues](https://github.com/mxhm11cr/WinShell/issues) before opening a report, and include your macOS version and the WinShell log described in [SUPPORT.md](SUPPORT.md).
 
-[Download 0.1.0](https://github.com/mxhm11cr/WinShell/releases/download/v0.1.0/WinShell-0.1.0.dmg) · [Getting started](#getting-started) · [Features](#features) · [Screenshots](#screenshots) · [Safety](#safety-and-recovery) · [How it works](#how-it-works) · [FAQ](#faq) · [Roadmap](#roadmap)
+[Download 0.1.0 — complete resource build](https://github.com/mxhm11cr/WinShell/releases/download/v0.1.0/WinShell-0.1.0-Local.dmg) · [Getting started](#getting-started) · [Features](#features) · [Screenshots](#screenshots) · [Safety](#safety-and-recovery) · [How it works](#how-it-works) · [FAQ](#faq) · [Roadmap](#roadmap)
 
 > **Official downloads only:** get WinShell from [this repository's Releases page](https://github.com/mxhm11cr/WinShell/releases). Do not download WinShell from other websites or mirrors.
 
@@ -33,7 +33,7 @@ https://github.com/user-attachments/assets/c933fdb3-166f-4964-afbf-940d62d43aa6
 - **WinShell app** — one switch to turn the Windows desktop on or off, and options for what WinShell replaces: Dock, menu bar, desktop icons, wallpaper, Finder and System Settings.
 - **Starts with your Mac** — after a restart WinShell takes over right after sign-in, with its own wallpaper matched to the macOS one, so the macOS desktop is hidden in most places.
 - **Light on resources** — a single native process plus a small watchdog; tested on a MacBook Air M1 with 8 GB.
-- **Windows look, your resources** — WinShell can import the original icons, fonts, wallpapers and sounds from **your own** Windows 11 installation media. Without them it uses its own built-in artwork.
+- **Complete original resources** — the complete resource build bundles the original Windows icons, Segoe fonts, cursors, wallpapers, sounds, Start/taskbar artwork and Explorer assets. No resource import or setup is needed.
 
 ## Getting started
 
@@ -41,15 +41,17 @@ https://github.com/user-attachments/assets/c933fdb3-166f-4964-afbf-940d62d43aa6
 
 - macOS 14 Sonoma or later (tested on macOS 26 and 27).
 - A Mac with Apple silicon (M1 or newer). Intel Macs are not supported in this preview.
-- Optional: a Windows 11 ISO or installation USB to import the original Windows icons, fonts and wallpapers.
+- No Windows ISO, resource import, font installation or Homebrew is required to run the complete resource build.
 
 ### Installation
 
-1. Download [WinShell-0.1.0.dmg](https://github.com/mxhm11cr/WinShell/releases/download/v0.1.0/WinShell-0.1.0.dmg).
+1. Download [WinShell-0.1.0-Local.dmg](https://github.com/mxhm11cr/WinShell/releases/download/v0.1.0/WinShell-0.1.0-Local.dmg), the complete resource build.
 2. Open the DMG and drag **WinShell** to **Applications**.
 3. Open WinShell. The preview is not notarized yet, so the first time macOS may say the developer cannot be verified: right-click WinShell → **Open** → **Open**.
 4. Turn on **WinShell desktop**. The Windows desktop appears within a few seconds.
-5. Optional: in **WinShell → Windows resources**, import the original Windows look from your Windows 11 installation media.
+
+All original visual and audio resources are already inside the app. The `Local` filename identifies
+the complete tested resource snapshot; it does not require a resource folder on the destination Mac.
 
 When you turn WinShell on, macOS shows a notice that WinShell can run in the background — that is the item that starts WinShell after you sign in. WinShell does not ask for any other permission at startup. Location access is requested only when you open the Wi‑Fi list (macOS needs it to show network names), Bluetooth only when you open the Bluetooth list, and **Window control** (Accessibility) only if you turn it on in WinShell → Startup & desktop, so the taskbar can minimize and switch individual windows.
 
@@ -133,7 +135,7 @@ macOS only reveals Wi‑Fi network names to apps with Location access. WinShell 
 
 ### Does it include Windows files?
 
-No. Windows icons, fonts, wallpapers and sounds belong to Microsoft and are not part of WinShell. You can import them from your own Windows 11 installation media; they stay on your Mac.
+The default local build includes the complete Windows resource set already configured on the build Mac. Its app and DMG work without importing resources, copying files or installing fonts. The separate `redistributable` profile excludes personal Windows imports; see [resource distribution review](Documentation/RESOURCE_DISTRIBUTION.md).
 
 ### macOS says the developer cannot be verified
 
@@ -141,7 +143,7 @@ The preview is not yet signed with an Apple Developer ID. Right-click WinShell �
 
 ### Does it work on Intel Macs?
 
-Not in this preview. Universal builds are on the roadmap.
+The build supports the host architecture by default. Set `WINSHELL_ARCH=universal` to build for Apple Silicon and Intel. Cross-compiled Intel execution still needs testing on an Intel Mac.
 
 ## Roadmap
 
@@ -162,8 +164,22 @@ bash Scripts/build.sh          # build/WinShell.app
 ./Scripts/winshell enable      # turn the desktop on
 ./Scripts/winshell status      # state, backups and watchdog
 ./Scripts/winshell disable     # restore the macOS desktop
-bash Scripts/package.sh        # dist/WinShell-<version>.dmg, .zip and checksums
+bash Scripts/package.sh        # dist/WinShell-<version>-Local.dmg, .zip and checksums; all local assets
+bash Scripts/verify-package.sh # mount DMG, relocate app, verify resources with an empty state folder
+python3 -m unittest discover -s Tests -v
+bash Scripts/compare-visual-resources.sh # compare original vs bundled rendering in light/dark mode
 ```
+
+Local builds automatically snapshot `~/Library/Application Support/WinShell/{WindowsAssets,Assets}`
+and portable appearance defaults. An existing import is required on the build Mac only.
+`WINSHELL_RESOURCE_SOURCE` optionally selects another state folder; no setting is required on the
+destination Mac. Missing local resources stop the build instead of silently producing a different
+interface. The real signed development app is kept in `~/Library/Caches/WinShell/Builds/` and linked
+from `build/WinShell.app`, avoiding Desktop/iCloud metadata that invalidates app signatures. The DMG
+and ZIP contain an ordinary complete app directory. `WINSHELL_BUILD_CACHE` can override the cache.
+
+For the separate license-reviewed release workflow, use
+`bash Scripts/package.sh --profile redistributable`. CI explicitly uses that profile.
 
 See [Documentation/ENGINEERING.md](Documentation/ENGINEERING.md) for the design and [Documentation/RELEASING.md](Documentation/RELEASING.md) for releases.
 
@@ -173,7 +189,7 @@ Bug reports, ideas and pull requests are all welcome — see [CONTRIBUTING.md](C
 
 ## License and attribution
 
-Original WinShell code and documentation are licensed under [Apache-2.0](LICENSE), unless otherwise stated; see [NOTICE](NOTICE). Windows icons, fonts, wallpapers and sounds are not distributed and are not relicensed. Screenshots show apps and trademarks of their respective owners.
+Original WinShell code and documentation are licensed under [Apache-2.0](LICENSE), unless otherwise stated; see [NOTICE](NOTICE). Bundled Windows resources in local snapshots retain their original rights and are not relicensed; see [distribution review](Documentation/RESOURCE_DISTRIBUTION.md). Screenshots show apps and trademarks of their respective owners.
 
 ## Acknowledgments
 

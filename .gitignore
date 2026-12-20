@@ -6,6 +6,7 @@
 .swiftpm/
 DerivedData/
 .DS_Store
+__pycache__/
 # never commit Windows resources imported from installation media
 /WindowsAssets/
 *.ico

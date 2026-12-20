@@ -2,25 +2,28 @@ import AppKit
 import CoreText
 import UniformTypeIdentifiers
 
-/// Original Windows 11 resources imported locally by `winshell import` (never bundled).
+/// Original Windows 11 resources, from a local import or the application bundle.
 /// Everything here degrades gracefully: if a file is missing the shell falls back to its
 /// built-in rendering.
 enum WindowsAssets {
-    static let root = Paths.state.appendingPathComponent("WindowsAssets")
-    static var available: Bool { FileManager.default.fileExists(atPath: root.appendingPathComponent("manifest.txt").path) }
-    private static var raw: URL { root.appendingPathComponent("raw/Windows") }
+    static var root: URL { ResourcePaths.file("manifest.txt", in: "WindowsAssets")?.deletingLastPathComponent()
+        ?? Paths.state.appendingPathComponent("WindowsAssets") }
+    static var available: Bool { ResourcePaths.file("manifest.txt", in: "WindowsAssets") != nil }
+    private static func rawFile(_ relative: String) -> URL? { ResourcePaths.file("raw/Windows/" + relative, in: "WindowsAssets") }
     private static var iconCache: [String: NSImage?] = [:]
+    private static var registeredFontPaths = Set<String>()
 
     // MARK: Fonts
 
     /// Registers Segoe UI Variable, Segoe UI, Segoe Fluent Icons, etc. for this process only
     /// (nothing is installed system-wide).
     static func registerFonts() {
-        let dir = raw.appendingPathComponent("Fonts")
-        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
-        let fonts = files.filter { ["ttf", "otf", "ttc"].contains($0.pathExtension.lowercased()) }
+        let fonts = ResourcePaths.files("raw/Windows/Fonts", in: "WindowsAssets")
+            .filter { ["ttf", "otf", "ttc"].contains($0.pathExtension.lowercased()) && !registeredFontPaths.contains($0.path) }
+        guard !fonts.isEmpty else { return }
         var errors: Unmanaged<CFArray>?
         CTFontManagerRegisterFontsForURLs(fonts as CFArray, .process, &errors)
+        registeredFontPaths.formUnion(fonts.map(\.path))
         Log.info("registered \(fonts.count) Windows fonts; fluent icons=\(NSFont(name: "Segoe Fluent Icons", size: 12) != nil)")
     }
 
@@ -59,8 +62,9 @@ enum WindowsAssets {
 
     static func icon(_ rel: String) -> NSImage? {
         if let c = iconCache[rel] { return c }
-        let base = root.appendingPathComponent("icons").appendingPathComponent(rel)
-        let u = ["ico", "png"].map { base.appendingPathExtension($0) }.first { FileManager.default.fileExists(atPath: $0.path) }
+        let u = ResourcePaths.roots("WindowsAssets").flatMap { root in
+            ["ico", "png"].map { root.appendingPathComponent("icons/" + rel).appendingPathExtension($0) }
+        }.first { FileManager.default.fileExists(atPath: $0.path) }
         let img = u.flatMap { NSImage(contentsOf: $0) }
         iconCache[rel] = img
         return img
@@ -124,11 +128,10 @@ enum WindowsAssets {
     // MARK: Start logo (original Windows 11 logo from basebrd.dll branding)
 
     static let startLogo: NSImage? = {
-        let dir = root.appendingPathComponent("embedded/basebrd")
         // the largest "Windows 11" branding strip; the logo is its leftmost block of columns
-        guard let files = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return nil }
+        let files = ResourcePaths.files("embedded/basebrd", in: "WindowsAssets")
         let best = files.compactMap { f -> (NSBitmapImageRep, Int)? in
-            guard let d = try? Data(contentsOf: dir.appendingPathComponent(f)), let r = NSBitmapImageRep(data: d) else { return nil }
+            guard let d = try? Data(contentsOf: f), let r = NSBitmapImageRep(data: d) else { return nil }
             return (r, r.pixelsWide * r.pixelsHigh)
         }.filter { $0.0.hasAlpha && $0.0.pixelsWide > 4 * $0.0.pixelsHigh }.max { $0.1 < $1.1 }?.0
         guard let rep = best else { return nil }
@@ -152,35 +155,31 @@ enum WindowsAssets {
     // MARK: Wallpaper, sounds, cursors
 
     static func wallpaper(dark: Bool) -> URL? {
-        let u = raw.appendingPathComponent("Web/Wallpaper/Windows/\(dark ? "img19" : "img0").jpg")
-        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+        rawFile("Web/Wallpaper/Windows/\(dark ? "img19" : "img0").jpg")
     }
 
     /// All original wallpapers (Windows, ThemeA–D, Spotlight, 4K…), img0/img19 first.
     static let wallpapers: [URL] = {
-        let base = raw.appendingPathComponent("Web/Wallpaper")
-        guard let e = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { return [] }
-        let all = e.compactMap { $0 as? URL }.filter { ["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }
+        let all = ResourcePaths.files("raw/Windows/Web/Wallpaper", in: "WindowsAssets", recursive: true)
+            .filter { ["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }
         return all.sorted { a, b in
             let pa = ["img0.jpg", "img19.jpg"].firstIndex(of: a.lastPathComponent) ?? 9, pb = ["img0.jpg", "img19.jpg"].firstIndex(of: b.lastPathComponent) ?? 9
             return pa != pb ? pa < pb : a.path < b.path
         }
     }()
     static func currentWallpaper() -> URL? {
-        if let p = UserDefaults.standard.string(forKey: "wallpaper"), FileManager.default.fileExists(atPath: p) { return URL(fileURLWithPath: p) }
+        if let p = UserDefaults.standard.string(forKey: "wallpaper"), let url = ResourcePaths.wallpaper(p) { return url }
         return wallpaper(dark: Theme.isDark)
     }
 
     static func sound(_ name: String) -> NSSound? {
-        let u = raw.appendingPathComponent("Media/\(name).wav")
-        return FileManager.default.fileExists(atPath: u.path) ? NSSound(contentsOf: u, byReference: true) : nil
+        rawFile("Media/\(name).wav").flatMap { NSSound(contentsOf: $0, byReference: true) }
     }
 
     /// Windows .cur files are ICO containers whose header type is 2 and whose entry
     /// planes/bpp fields hold the hotspot.
     static func cursor(_ name: String) -> NSCursor? {
-        let u = raw.appendingPathComponent("Cursors/\(name).cur")
-        guard var d = try? Data(contentsOf: u), d.count > 22 else { return nil }
+        guard let u = rawFile("Cursors/\(name).cur"), var d = try? Data(contentsOf: u), d.count > 22 else { return nil }
         let hx = Int(d[10]) | Int(d[11]) << 8, hy = Int(d[12]) | Int(d[13]) << 8
         let w = Int(d[6]) == 0 ? 256 : Int(d[6])
         d[2] = 1 // present it as an .ico so ImageIO decodes it

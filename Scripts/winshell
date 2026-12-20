@@ -30,7 +30,17 @@ fi
 WALL="$HOME/Library/Application Support/com.apple.wallpaper/Store/Index.plist"
 
 # User options, set in the WinShell app (defaults domain com.winshell.shell); default on.
-opt() { local v; v="$(defaults read com.winshell.shell "$1" 2>/dev/null)"; [ -z "$v" ] && v=1; [ "$v" = "1" ]; }
+opt() {
+  local v
+  v="$(defaults read com.winshell.shell "$1" 2>/dev/null)"
+  if [ -z "$v" ] && [ -f "$APP/Contents/Resources/ResourceDefaults.plist" ]; then
+    v="$(/usr/libexec/PlistBuddy -c "Print $1" "$APP/Contents/Resources/ResourceDefaults.plist" 2>/dev/null)"
+    [ "$v" != true ] || v=1
+    [ "$v" != false ] || v=0
+  fi
+  [ -n "$v" ] || v=1
+  [ "$v" = 1 ]
+}
 
 # domain|key|type|value|option applied in WinShell mode
 ALL_SETTINGS=(
@@ -127,14 +137,17 @@ install_runtime() {
   install -m 755 "$ROOT/Watchdog/winshell-watchdog.sh" "$STATE/winshell-watchdog.sh"
   install -m 755 "$ROOT/Scripts/winshell" "$STATE/bin/winshell"
   # keep the CLI pointing at the source tree for rebuilds
-  [ -d "$ROOT/Sources" ] && echo "$ROOT" > "$STATE/source-root"
+  if [ -d "$ROOT/Sources" ]; then echo "$ROOT" > "$STATE/source-root"; else rm -f "$STATE/source-root"; fi
 }
 
 cmd_install() {
   [ -d "$ROOT/Sources" ] || { install_runtime; say "runtime installed from $APP"; return 0; }
   /bin/bash "$ROOT/Scripts/build.sh" || die "build failed"
   mkdir -p "$HOME/Applications"
-  rm -rf "$APP.new"; cp -R "$ROOT/build/WinShell.app" "$APP.new"
+  rm -rf "$APP.new"
+  local built_app
+  built_app="$(cd "$ROOT/build/WinShell.app" && pwd -P)"
+  ditto --norsrc --noextattr --noqtn "$built_app" "$APP.new"
   rm -rf "$APP"; mv "$APP.new" "$APP"
   # refresh Finder/Launchpad/Dock icon caches for the new bundle
   touch "$APP"; /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" >/dev/null 2>&1

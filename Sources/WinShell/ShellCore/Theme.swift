@@ -37,7 +37,7 @@ enum Theme {
     static var fieldFill: NSColor { isDark ? NSColor(white: 1, alpha: 0.06) : NSColor(white: 1, alpha: 0.75) }
 
     /// Uses Segoe UI Variable / Segoe UI if the user has installed it (e.g. from their own
-    /// Windows copy into ~/Library/Fonts); otherwise the system font. Nothing is bundled.
+    /// Windows copy into ~/Library/Fonts), or registered from the app's resources.
     static let windowsFontFamily: String? = {
         let families = NSFontManager.shared.availableFontFamilies
         return ["Segoe UI Variable", "Segoe UI Variable Text", "Segoe UI"].first(where: families.contains)

@@ -438,7 +438,10 @@ enum SettingsPages {
 enum WinPrefs {
     static let d = UserDefaults.standard
     static func changed() { NotificationCenter.default.post(name: .winShellModelChanged, object: nil); NotificationCenter.default.post(name: .winShellPrefsChanged, object: nil) }
-    static var wallpaper: String? { get { d.string(forKey: "wallpaper") } set { d.set(newValue, forKey: "wallpaper"); changed() } }
+    static var wallpaper: String? {
+        get { d.string(forKey: "wallpaper").flatMap { ResourcePaths.wallpaper($0)?.path } }
+        set { d.set(newValue.map { ResourcePaths.portableWallpaper($0) }, forKey: "wallpaper"); changed() }
+    }
     static var taskbarLeft: Bool { get { d.string(forKey: "taskbarAlignment") == "left" } set { d.set(newValue ? "left" : "center", forKey: "taskbarAlignment"); changed() } }
     static var taskbarSearch: Bool { get { d.object(forKey: "taskbarSearch") as? Bool ?? true } set { d.set(newValue, forKey: "taskbarSearch"); changed() } }
     static var taskbarTaskView: Bool { get { d.object(forKey: "taskbarTaskView") as? Bool ?? true } set { d.set(newValue, forKey: "taskbarTaskView"); changed() } }

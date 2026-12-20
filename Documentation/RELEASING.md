@@ -2,21 +2,45 @@
 
 1. Bump `CFBundleShortVersionString` (and `CFBundleVersion`) in `Resources/Info.plist`,
    add a section to `CHANGELOG.md`, update `Documentation/RELEASE_NOTES.md`.
-2. Build locally and test the DMG on a clean user account:
-   `bash Scripts/package.sh` → `dist/WinShell-<version>.dmg`, `.zip`, `.sha256`
+2. For a full local snapshot: `bash Scripts/package.sh` → `dist/WinShell-<version>-Local.dmg`,
+   `.zip`, `.sha256`. Everything needed for the configured Windows appearance is bundled.
+   Run `bash Scripts/verify-package.sh` to mount, copy, relocate and test the actual packaged app
+   with an empty resource state and a system-only PATH. Run `python3 -m unittest discover -s Tests -v`
+   and `bash Scripts/compare-visual-resources.sh` for recovery, snapshot and rendering verification.
+   For the separately reviewed release profile: `bash Scripts/package.sh --profile redistributable`
+   → `dist/WinShell-<version>.dmg`, `.zip`, `.sha256`.
 3. Commit, then tag and push: `git tag v<version> && git push origin main v<version>`
-4. GitHub Actions builds the DMG and creates a **draft** release with the files attached.
-   Review it on GitHub and click **Publish release**.
+4. GitHub Actions validates the separate redistributable profile and can create a **draft**.
+   Upload the verified `*-Local.dmg`, `*-Local.zip` and `*-Local.sha256` from the complete local
+   build to that draft. Remove obsolete resource-free attachments after verifying the full uploads.
+   CI never overwrites existing draft assets. Review the draft and click **Publish release** manually.
 
 ## Signing (recommended before a public release)
 Without a Developer ID the app is ad-hoc signed: users see "developer cannot be verified" on first
 open, and macOS treats every update as a new app (background-item notice again, Accessibility
 permission reset). With an Apple Developer account ($99/year):
 
-- Local: `SIGN_ID="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=ws bash Scripts/package.sh`
+- Local: `SIGN_ID="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=ws bash Scripts/package.sh --profile redistributable`
   after `xcrun notarytool store-credentials ws --apple-id … --team-id … --password …`
 - CI: add the secrets listed at the top of `.github/workflows/release.yml`.
 
-## What must never be in the repository or the DMG
-Anything imported from Windows media (icons, fonts, wallpapers, sounds, `.wim/.esd`). They are
-imported at runtime into `~/Library/Application Support/WinShell/` (`WindowsAssets`, `Assets`) only.
+## Resource profiles
+The default `local` profile includes every file from the configured local `WindowsAssets` and
+`Assets` folders and verifies a per-file SHA-256 inventory before signing. Portable appearance
+defaults and a selected custom wallpaper are captured without exporting private recent-file lists,
+session state, backups, developer source paths or logs. Existing destination preferences remain
+higher priority. Users of the complete app need no import tools or resource configuration.
+
+The `redistributable` profile reads no personal resource directory or preferences. Optional
+approved assets belong in `Resources/Redistributable`, recorded by relative path in
+`Resources/Redistribution.json` under `files`. Each entry requires `sha256`, `source`, `license`
+and `notice` (the path of a license file also present in the pack). Unlisted files fail the build.
+The pack accepts only `WindowsAssets/`, `Assets/` and `Licenses/` paths. CI uses this profile.
+The local snapshot is not automatically uploaded. Review [RESOURCE_DISTRIBUTION.md](RESOURCE_DISTRIBUTION.md)
+before publishing original Windows assets. Imported Windows resources and installation media
+must remain outside version control.
+
+Build products are staged and signed outside synced Desktop folders, then retained in the
+user's build cache. `build/WinShell.app` is a shortcut; packaged apps are real, self-contained
+directories. The source installer resolves the shortcut before copying, preserving standalone
+installation. `WINSHELL_ARCH=arm64|x86_64|universal` selects architectures; default is the host.

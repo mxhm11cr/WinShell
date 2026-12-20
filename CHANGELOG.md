@@ -11,4 +11,11 @@
 - Fully reversible: every changed preference is backed up and logged; crash watchdog with
   auto-restore, emergency shortcut Ctrl+Option+Cmd+Esc, standalone emergency-restore.sh.
 - No permission prompts at startup; window control (Accessibility) is opt-in with an explanation.
-- Windows icons/fonts/wallpapers are not distributed; import them from your own Windows 11 media.
+- Complete local resource app/DMG/ZIP with original Windows icons, fonts, wallpapers, sounds,
+  cursors, embedded shell artwork and themes; no destination-side import or resource setup.
+- Per-file resource verification, portable wallpaper/defaults, relocatable bundle lookup and
+  atomic build/import staging; signed outside synced Desktop folders.
+- Packaged relocation checks, byte-identical light/dark resource rendering, actual macOS
+  restoration verification and nine recovery/resource regression tests.
+- Separate license-reviewed resource profile for CI; full draft assets are uploaded from the
+  tested local snapshot and are never replaced by CI's resource-free validation build.

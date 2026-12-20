@@ -1,25 +1,35 @@
 #!/bin/bash
 # Builds a release: dist/WinShell-<version>.dmg (drag-to-Applications), a .zip of the app, and
-# SHA-256 checksums. Contains only WinShell's own code and artwork — never Windows resources.
+# SHA-256 checksums. Default: complete local resource snapshot, marked Local.
 #
 #   Scripts/package.sh            ad-hoc signed (local / testing)
 #   SIGN_ID="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=<keychain profile> Scripts/package.sh
 #                                 Developer ID signed + notarized + stapled (no Gatekeeper warning)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
-bash Scripts/build.sh
+PROFILE=local
+if [ "${1:-}" = --profile ]; then PROFILE="${2:-}"; shift 2; fi
+case "$PROFILE" in local|redistributable) ;; *) echo "Unknown resource profile: $PROFILE" >&2; exit 2;; esac
+[ "$#" = 0 ] || { echo "Usage: $0 [--profile local|redistributable]" >&2; exit 2; }
+bash Scripts/build.sh --profile "$PROFILE"
 APP="build/WinShell.app"
+[ "$PROFILE" = local ] || APP="build/$PROFILE/WinShell.app"
+APP="$(cd "$APP" && pwd -P)"
 VER="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 NAME="WinShell-$VER"
-DIST="$ROOT/dist"; STAGE="$ROOT/build/dmg"
-rm -rf "$STAGE" "$DIST/$NAME".*; mkdir -p "$STAGE" "$DIST"
+[ "$PROFILE" != local ] || NAME="$NAME-Local"
+DIST="$ROOT/dist"
+mkdir -p "$DIST"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/WinShell-package.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+STAGE="$WORK/dmg"; mkdir -p "$STAGE"
 
 if [ -n "${SIGN_ID:-}" ]; then
   codesign --force --deep --options runtime --timestamp --sign "$SIGN_ID" "$APP"
 fi
 codesign --verify --deep --strict "$APP"
 
-cp -R "$APP" "$STAGE/"
+ditto --norsrc --noextattr --noqtn "$APP" "$STAGE/WinShell.app"
 ln -s /Applications "$STAGE/Applications"
 cat > "$STAGE/Read me first.txt" <<TXT
 WinShell $VER — a Windows 11-style desktop shell for macOS
@@ -31,18 +41,37 @@ WinShell $VER — a Windows 11-style desktop shell for macOS
 Emergency restore at any time: Ctrl + Option + Cmd + Esc
 or in Terminal: bash ~/Library/Application\ Support/WinShell/emergency-restore.sh
 
-Windows icons, fonts, wallpapers and sounds are not included. Import them from your own
-Windows 11 installation media in WinShell > Windows resources.
-
 Official downloads: https://github.com/mxhm11cr/WinShell/releases
 TXT
+if [ "$PROFILE" = local ]; then
+  cat >> "$STAGE/Read me first.txt" <<TXT
 
-hdiutil create -volname "WinShell $VER" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$DIST/$NAME.dmg" >/dev/null
-if [ -n "${SIGN_ID:-}" ]; then codesign --sign "$SIGN_ID" --timestamp "$DIST/$NAME.dmg"; fi
-if [ -n "${NOTARY_PROFILE:-}" ]; then
-  xcrun notarytool submit "$DIST/$NAME.dmg" --keychain-profile "$NOTARY_PROFILE" --wait
-  xcrun stapler staple "$DIST/$NAME.dmg"
+This local build contains the complete original resource snapshot: icons, fonts,
+cursors, wallpapers, sounds and styles. No resource import or setup is required.
+See Resource distribution.txt for the separate redistribution review.
+TXT
+  cp Documentation/RESOURCE_DISTRIBUTION.md "$STAGE/Resource distribution.txt"
+else
+  cat >> "$STAGE/Read me first.txt" <<TXT
+
+This redistributable profile contains only resources recorded in Redistribution.json
+plus WinShell's own artwork. Personal Windows imports are excluded from this profile.
+TXT
 fi
-(cd build && ditto -c -k --keepParent WinShell.app "$DIST/$NAME.zip")
-(cd "$DIST" && shasum -a 256 "$NAME.dmg" "$NAME.zip" > "$NAME.sha256")
+python3 -I Scripts/resources.py verify --destination "$STAGE/WinShell.app/Contents/Resources"
+codesign --verify --deep --strict "$STAGE/WinShell.app"
+
+hdiutil create -volname "WinShell $VER" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$WORK/$NAME.dmg" >/dev/null
+if [ -n "${SIGN_ID:-}" ]; then codesign --sign "$SIGN_ID" --timestamp "$WORK/$NAME.dmg"; fi
+if [ -n "${NOTARY_PROFILE:-}" ]; then
+  [ -n "${SIGN_ID:-}" ] || { echo "NOTARY_PROFILE requires SIGN_ID" >&2; exit 1; }
+  xcrun notarytool submit "$WORK/$NAME.dmg" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$WORK/$NAME.dmg"
+  xcrun stapler staple "$APP"
+  xcrun stapler validate "$APP"
+fi
+ditto -c -k --keepParent "$APP" "$WORK/$NAME.zip"
+(cd "$WORK" && shasum -a 256 "$NAME.dmg" "$NAME.zip" > "$NAME.sha256")
+hdiutil verify "$WORK/$NAME.dmg" >/dev/null
+mv "$WORK/$NAME.dmg" "$WORK/$NAME.zip" "$WORK/$NAME.sha256" "$DIST/"
 echo "release files:"; ls -lh "$DIST/$NAME".*

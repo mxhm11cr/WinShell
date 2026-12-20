@@ -5,18 +5,26 @@
 #   import-windows.sh [ISO | /Volumes/<USB> | install.wim | install.esd]
 #   (no argument: first Windows install volume in /Volumes, else Cache/*.iso)
 #
-# Output (proprietary, never part of the source tree or a release):
+# Output (local Windows resource snapshot, usable by the local build pipeline):
 #   ~/Library/Application Support/WinShell/WindowsAssets/
 #     raw/        files as they are in the image (fonts, cursors, wallpapers, media, themes, .mun)
 #     icons/<module>/<group>.ico   icon groups rebuilt from PE resources
 #     manifest.txt                 source, edition, build, file counts
 set -euo pipefail
 STATE="${WINSHELL_STATE:-$HOME/Library/Application Support/WinShell}"
-OUT="$STATE/WindowsAssets"
+FINAL="$STATE/WindowsAssets"
 WORK="$STATE/Cache/work"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-PATH="/opt/homebrew/bin:$PATH"
-command -v 7zz >/dev/null && command -v wimlib-imagex >/dev/null || { echo "needs: brew install sevenzip wimlib"; exit 1; }
+PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+command -v wimlib-imagex >/dev/null && command -v python3 >/dev/null || { echo "needs: wimlib and python3 (brew install wimlib python)"; exit 1; }
+mkdir -p "$STATE" "$WORK"
+OUT="$(mktemp -d "$STATE/.WindowsAssets-import.XXXXXX")"
+MNT=""
+cleanup() {
+  [ -z "$MNT" ] || hdiutil detach "$MNT" -quiet 2>/dev/null || true
+  rm -rf "$OUT"
+}
+trap cleanup EXIT
 
 src="${1:-}"
 if [ -z "$src" ]; then
@@ -33,7 +41,6 @@ case "$src" in
     # Mount read-only and hidden instead of copying the ~6 GB image out of the ISO.
     MNT="$WORK/iso"; mkdir -p "$MNT"
     hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$MNT" "$src" >/dev/null
-    trap 'hdiutil detach "$MNT" -quiet 2>/dev/null || true' EXIT
     WIM="$(ls "$MNT"/sources/install.wim "$MNT"/sources/install.esd "$MNT"/sources/install.swm 2>/dev/null | head -1 || true)";;
   *.wim|*.esd|*.swm) WIM="$src";;
   *) WIM="$(ls "$src"/sources/install.wim "$src"/sources/install.esd "$src"/sources/install.swm 2>/dev/null | head -1 || true)";;
@@ -107,7 +114,10 @@ cat > "$LIST" <<'EOF'
 EOF
 rm -rf "$OUT/raw"; mkdir -p "$OUT/raw"
 echo "extracting shell resources (this reads a few hundred MB)…"
-wimlib-imagex extract "$WIM" "$IDX" ${REF[@]+"${REF[@]}"} @"$LIST" --dest-dir="$OUT/raw" --no-acls --no-attributes --nullglob --preserve-dir-structure 2>&1 | grep -vE '^\s*$|Extracting|%' || true
+if ! wimlib-imagex extract "$WIM" "$IDX" ${REF[@]+"${REF[@]}"} @"$LIST" --dest-dir="$OUT/raw" --no-acls --no-attributes --nullglob --preserve-dir-structure > "$WORK/extract.log" 2>&1; then
+  cat "$WORK/extract.log" >&2
+  echo "Windows extraction failed; existing resources are unchanged" >&2; exit 1
+fi
 
 # 4. Rebuild icon groups from PE/MUN resource files.
 rm -rf "$OUT/icons"; mkdir -p "$OUT/icons"
@@ -151,7 +161,7 @@ mkdir -p "$OUT/icons/web"
 curl -sfL -o "$OUT/icons/web/Calculator.png" https://raw.githubusercontent.com/microsoft/calculator/main/src/Calculator/Assets/CalculatorAppList.targetsize-256_altform-unplated.png || echo "  (Calculator icon download failed)"
 curl -sfL -o "$OUT/icons/web/Terminal.ico" https://raw.githubusercontent.com/microsoft/terminal/main/res/terminal.ico || echo "  (Terminal icon download failed)"
 # Embedded artwork (Windows 11 logo from branding, taskbar XAML images).
-rm -rf "$OUT/embedded"
+mkdir -p "$OUT/embedded"
 for f in "$OUT"/raw/Windows/Branding/*/*.dll "$OUT"/raw/Windows/SystemApps/MicrosoftWindows.Client.Core_cw5n1h2txyewy/Taskbar.View.dll; do
   [ -f "$f" ] && python3 -I "$HERE/embedded_images.py" "$f" "$OUT/embedded/$(basename "${f%.*}")" || true
 done
@@ -166,4 +176,14 @@ done
   echo "icon groups: $(find "$OUT/icons" -iname '*.ico' | wc -l | tr -d ' ')"
 } > "$OUT/manifest.txt"
 cat "$OUT/manifest.txt"
-echo "done: $OUT"
+for required in raw/Windows/Fonts/SegoeIcons.ttf raw/Windows/Web/Wallpaper/Windows/img0.jpg icons/imageres/4.ico; do
+  [ -f "$OUT/$required" ] || { echo "Incomplete import: $required is missing; existing resources are unchanged" >&2; exit 1; }
+done
+rm -rf "$STATE/.WindowsAssets-previous"
+[ ! -d "$FINAL" ] || mv "$FINAL" "$STATE/.WindowsAssets-previous"
+if ! mv "$OUT" "$FINAL"; then
+  [ ! -d "$STATE/.WindowsAssets-previous" ] || mv "$STATE/.WindowsAssets-previous" "$FINAL"
+  exit 1
+fi
+rm -rf "$STATE/.WindowsAssets-previous"
+echo "done: $FINAL"

@@ -31,6 +31,11 @@ final class AppModel {
     var pinnedPaths: [String] {
         get {
             if let p = defaults.stringArray(forKey: pinnedKey) { return p }
+            if let identifiers = defaults.stringArray(forKey: "bundledTaskbarPins") {
+                return identifiers.compactMap { id in
+                    id.hasPrefix("winshell:") ? id : NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)?.path
+                }
+            }
             let candidates = [AppModel.explorerKey, "/Applications/Safari.app",
                               "/System/Applications/Utilities/Terminal.app", "/Applications/Xcode.app",
                               "/System/Applications/System Settings.app"]
